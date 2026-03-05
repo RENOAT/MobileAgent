@@ -23,6 +23,9 @@ from google.generativeai.types import answer_types
 from google.generativeai.types import generation_types
 import requests
 
+os.environ["GRPC_VERBOSITY"] = "ERROR"    # 只显示gRPC错误日志
+os.environ["GLOG_minloglevel"] = "2"      # 只显示Google Logging错误日志
+
 
 class InferTest(absltest.TestCase):
 

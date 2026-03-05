@@ -3,6 +3,49 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import re
 
+def _normalize_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+def _extract_section(response: str, patterns: list[str]) -> str:
+    for pattern in patterns:
+        matches = list(re.finditer(pattern, response, flags=re.IGNORECASE | re.DOTALL))
+        if matches:
+            return _normalize_text(matches[-1].group(1))
+    return ""
+
+def _extract_action_block(response: str) -> str:
+    # Prefer the explicit "### Action ###" section if present.
+    action = _extract_section(
+        response,
+        [
+            r"###\s*Action\s*###(.*?)(###\s*Description|$)",
+        ],
+    )
+    if action:
+        return action
+
+    # Fall back to "Action:" prefix (take the last one if repeated).
+    action = _extract_section(
+        response,
+        [
+            r"Action\s*:\s*(\{.*?\})(?:\s|$)",
+        ],
+    )
+    if action:
+        return action
+
+    # Last resort: find the last dict-like block that contains an action key.
+    matches = list(
+        re.finditer(
+            r"(\{.*?['\"]action['\"].*?\})",
+            response,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+    )
+    if matches:
+        return _normalize_text(matches[-1].group(1))
+    return ""
+
 @dataclass
 class InfoPool:
     """Keeping track of all information across the agents."""
@@ -301,9 +344,22 @@ class Executor(BaseAgent):
         return prompt
 
     def parse_response(self, response: str) -> dict:
-        thought = response.split("### Thought")[-1].split("### Action")[0].replace("\n", " ").replace("  ", " ").replace("###", "").strip()
-        action = response.split("### Action")[-1].split("### Description")[0].replace("\n", " ").replace("  ", " ").replace("###", "").strip()
-        description = response.split("### Description")[-1].replace("\n", " ").replace("  ", " ").replace("###", "").strip()
+        thought = _extract_section(
+            response,
+            [
+                r"###\s*Thought\s*###(.*?)(###\s*Action|###\s*Description|$)",
+                r"Thought\s*:\s*(.*?)(Action\s*:|Action description\s*:|###\s*Action|$)",
+            ],
+        )
+        action = _extract_action_block(response)
+        description = _extract_section(
+            response,
+            [
+                r"###\s*Description\s*###(.*)$",
+                r"Action description\s*:\s*(.*?)(Reflector:|Notekeeper:|$)",
+                r"Description\s*:\s*(.*?)(Reflector:|Notekeeper:|$)",
+            ],
+        )
         return {"thought": thought, "action": action, "description": description}
 
 class ActionReflector(BaseAgent):

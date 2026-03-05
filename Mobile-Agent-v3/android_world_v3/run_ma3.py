@@ -36,9 +36,9 @@ from android_world.agents import gui_owl
 from android_world.env import env_launcher
 from android_world.env import interface
 
-logging.set_verbosity(logging.WARNING)
+logging.set_verbosity(logging.ERROR)
 
-os.environ['GRPC_VERBOSITY'] = 'ERROR'  # Only show errors
+os.environ["GRPC_VERBOSITY"] = "ERROR"    # 只显示gRPC错误日志
 os.environ['GRPC_TRACE'] = 'none'  # Disable tracing
 
 def _find_adb_directory() -> str:
@@ -193,6 +193,8 @@ def _get_agent(
   return agent
 
 def _main() -> None:
+  logging.info('Starting eval...')
+
   """Runs eval suite and gets rewards back."""
   env = env_launcher.load_and_setup_env(
       console_port=_DEVICE_CONSOLE_PORT.value,
@@ -244,8 +246,8 @@ def _main() -> None:
   env.close()
 
 def main(argv: Sequence[str]) -> None:
-  del argv
-  _main()
+    del argv
+    _main()
 
 if __name__ == '__main__':
   app.run(main)

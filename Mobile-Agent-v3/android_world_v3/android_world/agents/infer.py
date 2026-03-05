@@ -30,6 +30,10 @@ import numpy as np
 from PIL import Image
 import requests
 
+# 设置环境变量过滤日志
+os.environ["GRPC_VERBOSITY"] = "ERROR"    # 只显示gRPC错误日志
+os.environ["GLOG_minloglevel"] = "2"      # 只显示Google Logging错误日志
+
 
 ERROR_CALLING_LLM = 'Error calling LLM'
 

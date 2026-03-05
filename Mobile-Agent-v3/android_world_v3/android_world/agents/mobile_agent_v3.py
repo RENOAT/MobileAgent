@@ -18,6 +18,8 @@ import os
 import time
 import copy
 import json
+import ast
+import re
 from android_world.agents import base_agent
 from android_world.agents import infer_ma3 as infer
 from android_world.agents import m3a_utils
@@ -39,8 +41,7 @@ from android_world.agents.mobile_agent_v3_agent import (
 def convert_fc_action_to_json_action(
     dummy_action
 ) -> json_action.JSONAction:
- 
-    action_json = json.loads(dummy_action)
+    action_json = _parse_action_payload(dummy_action)
     action_type = action_json['action']
     
     x = None
@@ -89,6 +90,65 @@ def convert_fc_action_to_json_action(
             goal_status=goal_status,
             app_name=app_name,
       )
+
+def _coerce_action_payload(action_str: str) -> dict:
+    # Best-effort coercion for non-strict JSON, e.g. {action: swipe, ...}
+    candidate = action_str.strip()
+    # Normalize JSON literals for Python parsing attempts.
+    candidate = re.sub(r"\btrue\b", "True", candidate, flags=re.IGNORECASE)
+    candidate = re.sub(r"\bfalse\b", "False", candidate, flags=re.IGNORECASE)
+    candidate = re.sub(r"\bnull\b", "None", candidate, flags=re.IGNORECASE)
+
+    # Quote unquoted keys.
+    candidate = re.sub(
+        r"([{\s,])([A-Za-z_][A-Za-z0-9_]*)\s*:",
+        r'\1"\2":',
+        candidate,
+    )
+    # Quote unquoted string values (exclude numbers/arrays/objects).
+    candidate = re.sub(
+        r":\s*([A-Za-z_][A-Za-z0-9_]*)(?=\s*[},])",
+        r': "\1"',
+        candidate,
+    )
+    # Normalize quotes to JSON-friendly double quotes.
+    candidate = candidate.replace("'", '"')
+    return json.loads(candidate)
+
+
+def _parse_action_payload(dummy_action):
+    if isinstance(dummy_action, dict):
+        return dummy_action
+    if not isinstance(dummy_action, str):
+        raise ValueError(f"Unsupported action payload type: {type(dummy_action)}")
+
+    action_str = dummy_action.strip()
+    # Strip code fences if present.
+    action_str = re.sub(r"^```(json|python)?", "", action_str, flags=re.IGNORECASE).strip()
+    action_str = re.sub(r"```$", "", action_str).strip()
+
+    # Extract dict-like action snippet if extra text is present (take the last).
+    matches = list(
+        re.finditer(
+            r"(\{.*?['\"]action['\"].*?\})",
+            action_str,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+    )
+    if matches:
+        action_str = matches[-1].group(1)
+
+    # First try strict JSON, then Python literal (single quotes).
+    try:
+        return json.loads(action_str)
+    except Exception:
+        try:
+            return ast.literal_eval(action_str)
+        except Exception:
+            try:
+                return _coerce_action_payload(action_str)
+            except Exception as e:
+                raise ValueError(f"Could not parse action payload: {e}") from e
 
 all_apps_str = ""
 for app_str in ALL_APPS:
@@ -354,6 +414,7 @@ class MobileAgentV3_M3A(base_agent.EnvironmentInteractingAgent):
 
     try:
       converted_action = convert_fc_action_to_json_action(action_object_str)
+      parsed_action_dict = _parse_action_payload(action_object_str)
       self.info_pool.action_pool.append(action_object_str)
     except Exception as e:
       print('Failed to convert the output to a valid action.')
@@ -375,8 +436,8 @@ class MobileAgentV3_M3A(base_agent.EnvironmentInteractingAgent):
         print('Agent stopped since it thinks mission impossible.')
         outcome = "C"
         error_description = "Agent stopped since it thinks mission impossible."
-      self.info_pool.last_action = json.loads(action_object_str)
-      self.info_pool.action_history.append(json.loads(action_object_str))
+      self.info_pool.last_action = parsed_action_dict
+      self.info_pool.action_history.append(parsed_action_dict)
       self.info_pool.summary_history.append(action_description)
       self.info_pool.action_outcomes.append(outcome)
       self.info_pool.error_descriptions.append(error_description)
@@ -396,7 +457,7 @@ class MobileAgentV3_M3A(base_agent.EnvironmentInteractingAgent):
     except Exception as e:
       print('Failed to execute action.')
       print(str(e))
-      self.info_pool.last_action = json.loads({"action": "invalid"})
+      self.info_pool.last_action = {"action": "invalid"}
       self.info_pool.action_history.append({"action": "invalid"})
       self.info_pool.summary_history.append(action_description)
       self.info_pool.action_outcomes.append("C")
@@ -410,7 +471,7 @@ class MobileAgentV3_M3A(base_agent.EnvironmentInteractingAgent):
           asdict(self.info_pool),
       )
     print("Done action execution.\n")
-    self.info_pool.last_action = json.loads(action_object_str)
+    self.info_pool.last_action = parsed_action_dict
 
     time.sleep(self.wait_after_action_seconds)
     
@@ -462,7 +523,7 @@ class MobileAgentV3_M3A(base_agent.EnvironmentInteractingAgent):
     print('Action reflection outcome: ' + action_outcome)
     print('Action reflection error description: ' + error_description, "\n")
 
-    self.info_pool.action_history.append(json.loads(action_object_str))
+    self.info_pool.action_history.append(parsed_action_dict)
     self.info_pool.summary_history.append(action_description)
     self.info_pool.action_outcomes.append(action_outcome)
     self.info_pool.error_descriptions.append(error_description)
