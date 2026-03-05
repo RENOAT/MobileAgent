@@ -1,6 +1,7 @@
 import abc
 import time
 import base64
+import copy
 import numpy as np
 from PIL import Image
 from io import BytesIO
@@ -87,12 +88,30 @@ class GUIOwlWrapper(LlmWrapper, MultimodalLlmWrapper):
       converted_messages = []
       for message in messages:
           new_content = []
-          for item in message['content']:
-              if list(item.keys())[0] == 'text':
+          for item in message.get('content', []):
+              if 'text' in item:
                   new_content.append({'type': 'text', 'text': item['text']})
-              elif list(item.keys())[0] == 'image':
-                new_content.append({'type': 'image_url', 'image_url': {'url': image_to_base64(item['image'])}})
-          converted_messages.append({'role': message['role'], 'content': new_content})
+                  continue
+              if item.get('type') == 'text':
+                  new_content.append({'type': 'text', 'text': item.get('text', '')})
+                  continue
+
+              image_path = None
+              if 'image' in item:
+                  image_path = item['image']
+              elif item.get('type') == 'image_url':
+                  image_path = item.get('image_url', {}).get('url', '')
+
+              if image_path is None:
+                  continue
+
+              if isinstance(image_path, str) and image_path.startswith("data:image"):
+                  image_url = image_path
+              else:
+                  image_url = image_to_base64(image_path)
+              new_content.append({'type': 'image_url', 'image_url': {'url': image_url}})
+
+          converted_messages.append({'role': message.get('role', 'user'), 'content': new_content})
 
       return converted_messages
     
@@ -121,16 +140,17 @@ class GUIOwlWrapper(LlmWrapper, MultimodalLlmWrapper):
                 'image': image
             })
         else:
-          payload = messages
-            
-        payload = self.convert_messages_format_to_openaiurl(payload)
+          payload = copy.deepcopy(messages)
+
+        log_payload = copy.deepcopy(payload)
+        request_payload = self.convert_messages_format_to_openaiurl(payload)
 
         counter = self.max_retry
         wait_seconds = self.RETRY_WAITING_SECONDS
         while counter > 0:
             try:
-              chat_completion_from_url = self.bot.chat.completions.create(model=self.model, messages=payload, **{})
-              return (chat_completion_from_url.choices[0].message.content, payload, chat_completion_from_url)
+              chat_completion_from_url = self.bot.chat.completions.create(model=self.model, messages=request_payload, **{})
+              return (chat_completion_from_url.choices[0].message.content, log_payload, chat_completion_from_url)
             except Exception as e:
                 time.sleep(wait_seconds)
                 wait_seconds *= 1
